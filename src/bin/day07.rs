@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fs, time::Instant};
 
-use z3::{Solver, ast::Int};
+use z3::{Solver, ast::Real};
 
 type Coords = (i64, i64);
 
@@ -23,78 +23,87 @@ fn main() {
         }
     }
 
-    println!("part 1: {:?}", find_coord(TARGET1, &points).unwrap());
-    println!("part 2: {:?}", find_coord(TARGET2, &points).unwrap());
+    let mut consts: HashMap<String, (Real, Real)> = HashMap::new();
+    let solver = Solver::new();
+
+    println!(
+        "part 1: {:?}",
+        find_coord(TARGET1, &points, &mut consts, &solver).unwrap()
+    );
+    println!(
+        "part 2: {:?}",
+        find_coord(TARGET2, &points, &mut consts, &solver).unwrap()
+    );
 
     println!("Time {:#?}", now.elapsed());
 }
 
-fn find_coord(target: &str, points: &HashMap<&str, Vec<&str>>) -> Option<Coords> {
-    let mut consts_x: HashMap<&str, Int> = HashMap::new();
-    let mut consts_y: HashMap<&str, Int> = HashMap::new();
-
-    let solver_x = Solver::new();
-    let solver_y = Solver::new();
+fn find_coord(
+    target: &str,
+    points: &HashMap<&str, Vec<&str>>,
+    consts: &mut HashMap<String, (Real, Real)>,
+    solver: &Solver,
+) -> Option<Coords> {
     for (k, v) in points {
-        if !consts_x.contains_key(k) {
-            let cx = Int::fresh_const(k);
-            consts_x.insert(k, cx);
-            let cy = Int::fresh_const(k);
-            consts_y.insert(k, cy);
-        }
+        consts
+            .entry(k.to_string())
+            .or_insert_with(|| (Real::fresh_const(k), Real::fresh_const(k)));
         for instr in v {
             if instr.starts_with("at ") {
-                let (x, y) = instr[3..].split_once(',').unwrap();
-                solver_x.assert(consts_x[k].eq(x.parse::<i64>().unwrap()));
-                solver_y.assert(consts_y[k].eq(y.parse::<i64>().unwrap()));
+                let (x, y) = instr.strip_prefix("at ")?.split_once(',')?;
+                solver.assert(
+                    consts[&k.to_string()]
+                        .0
+                        .eq(Real::from_rational(x.parse().unwrap(), 1)),
+                );
+                solver.assert(
+                    consts[&k.to_string()]
+                        .1
+                        .eq(Real::from_rational(y.parse().unwrap(), 1)),
+                );
             } else if instr.starts_with("between") {
-                let (point1, point2) = instr[8..].split_once(" and ").unwrap();
+                let (point1, point2) = instr.strip_prefix("between ")?.split_once(" and ")?;
 
-                if !consts_x.contains_key(point1) {
-                    let cx = Int::fresh_const(point1);
-                    consts_x.insert(point1, cx);
-                    let cy = Int::fresh_const(point1);
-                    consts_y.insert(point1, cy);
-                }
+                consts
+                    .entry(point1.to_string())
+                    .or_insert_with(|| (Real::fresh_const(point1), Real::fresh_const(point1)));
 
-                if !consts_x.contains_key(point2) {
-                    let cx = Int::fresh_const(point2);
-                    consts_x.insert(point2, cx);
-                    let cy = Int::fresh_const(point2);
-                    consts_y.insert(point2, cy);
-                }
+                consts
+                    .entry(point2.to_string())
+                    .or_insert_with(|| (Real::fresh_const(point2), Real::fresh_const(point2)));
 
-                solver_x.assert(((consts_x[point1].clone() + consts_x[point2].clone()) / 2).eq(consts_x[k].clone()));
-                solver_y.assert(((consts_y[point1].clone() + consts_y[point2].clone()) / 2).eq(consts_y[k].clone()));
+                solver.assert(
+                    ((&consts[point1].0 + &consts[point2].0) / Real::from_rational(2, 1))
+                        .eq(&consts[&k.to_string()].0),
+                );
+                solver.assert(
+                    ((&consts[point1].1 + &consts[point2].1) / Real::from_rational(2, 1))
+                        .eq(&consts[&k.to_string()].1),
+                );
             } else if let Some((coords, other_point)) = instr.split_once(" from ") {
-                let (x1, y1) = coords.split_once(',').unwrap();
-                let x1: i32 = x1.parse().unwrap();
-                let y1: i32 = y1.parse().unwrap();
+                let (x1, y1) = coords.split_once(',')?;
+                let x1 = Real::from_rational(x1.parse().unwrap(), 1);
+                let y1 = Real::from_rational(y1.parse().unwrap(), 1);
 
-                if !consts_x.contains_key(other_point) {
-                    let cx = Int::fresh_const(other_point);
-                    consts_x.insert(other_point, cx);
-                    let cy = Int::fresh_const(other_point);
-                    consts_y.insert(other_point, cy);
-                }
+                consts.entry(other_point.to_string()).or_insert_with(|| {
+                    (
+                        Real::fresh_const(other_point),
+                        Real::fresh_const(other_point),
+                    )
+                });
 
-                solver_x.assert((consts_x[other_point].clone() + x1).eq(consts_x[k].clone()));
-                solver_y.assert((consts_y[other_point].clone() + y1).eq(consts_y[k].clone()));
+                solver.assert((&consts[other_point].0 + x1).eq(&consts[&k.to_string()].0));
+                solver.assert((&consts[other_point].1 + y1).eq(&consts[&k.to_string()].1));
             }
         }
     }
 
-    let mut x = 0;
-    for s in solver_x.solutions([consts_x[target].clone()], false) {
-        x = s[0].as_i64().unwrap();
-        println!("x: {:?}", s[0]);
-    }
+    let result = solver
+        .solutions([&consts[target].0, &consts[target].1], false)
+        .next()?;
 
-    let mut y = 0;
-    for s in solver_y.solutions([consts_y[target].clone()], false) {
-        y = s[0].as_i64().unwrap();
-        println!("y: {:?}", s[0]);
-    }
-
-    return Some((x, y));
+    return Some((
+        result[0].as_rational().unwrap().0,
+        result[1].as_rational().unwrap().0,
+    ));
 }
